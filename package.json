@@ -23,12 +23,5 @@
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
-  },
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26.15.0",
-      "onFail": "download"
-    }
   }
 }
