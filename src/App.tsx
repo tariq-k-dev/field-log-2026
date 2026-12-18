@@ -1,18 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, Download, Moon, Sun } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Stamp } from 'lucide-react';
+import { AnimatePresence, MotionConfig } from 'motion/react';
+import { ElevationMap } from './components/ElevationMap';
+import { FieldCardStudio } from './components/FieldCardStudio';
+import { Footer } from './components/Footer';
+import { HeaderBar } from './components/HeaderBar';
+import { HeroSection } from './components/HeroSection';
+import { Horizon2027 } from './components/Horizon2027';
+import { ImageLightbox } from './components/ImageLightbox';
+import { MilestoneCard } from './components/MilestoneCard';
+import { StatsStrip } from './components/StatsStrip';
 import {
   DEFAULT_FIELD_CARD,
   HORIZON_2027,
   MILESTONES,
   PUBLIC_LINKS,
   YEAR_STATS,
+  type MilestoneCategory,
+  type PreviewImage,
 } from './data/year2026';
-import {
-  downloadFieldCardPng,
-  renderFieldCardToCanvas,
-  type FieldCardConfig,
-} from './lib/renderFieldCard';
-import { decodeCardFromHash, encodeCardToHash } from './lib/shareHash';
+import type { FieldCardConfig } from './lib/renderFieldCard';
+import { decodeCardFromHash } from './lib/shareHash';
 import {
   getStoredLens,
   getStoredStamps,
@@ -25,31 +33,56 @@ import {
   type TrailStamps,
 } from './lib/storage';
 
+interface LightboxState {
+  images: PreviewImage[];
+  activeIndex: number;
+}
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const [lens, setLens] = useState<LensMode>(() => getStoredLens());
   const [stamps, setStamps] = useState<TrailStamps>(() => getStoredStamps());
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [activeCategory, setActiveCategory] = useState<'all' | MilestoneCategory>('all');
+  const [activeMilestoneId, setActiveMilestoneId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
 
-  const activeCard: FieldCardConfig = useMemo(() => {
+  const sharedCardResult = useMemo<{
+    config: FieldCardConfig;
+    isFromShareHash: boolean;
+  }>(() => {
     if (typeof window === 'undefined') {
-      return DEFAULT_FIELD_CARD;
+      return { config: DEFAULT_FIELD_CARD, isFromShareHash: false };
     }
-    return decodeCardFromHash(window.location.hash) ?? DEFAULT_FIELD_CARD;
+    const decoded = decodeCardFromHash(window.location.hash);
+    if (decoded) {
+      return { config: decoded, isFromShareHash: true };
+    }
+    return { config: DEFAULT_FIELD_CARD, isFromShareHash: false };
   }, []);
 
-  const shareHashPreview = useMemo(
-    () => encodeCardToHash(activeCard),
-    [activeCard]
-  );
+  const jumpToStudio = useCallback(() => {
+    document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth' });
+  }, []);
 
+  // Scroll smoothly to #studio when arriving via a shared #card= link
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
+    if (!sharedCardResult.isFromShareHash) {
       return;
     }
-    void renderFieldCardToCanvas(canvas, activeCard, 'cover');
-  }, [activeCard]);
+    const timer = window.setTimeout(() => {
+      document.getElementById('studio')?.scrollIntoView({ behavior: 'smooth' });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [sharedCardResult.isFromShareHash]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleToggleTheme = () => {
     const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
@@ -57,92 +90,167 @@ export function App() {
     setStoredTheme(next);
   };
 
-  const handleToggleLens = () => {
-    const next: LensMode = lens === 'story' ? 'blueprint' : 'story';
-    setLens(next);
-    setStoredLens(next);
+  const handleChangeLens = (nextLens: LensMode) => {
+    setLens(nextLens);
+    setStoredLens(nextLens);
   };
 
-  const handleStampFirst = () => {
-    const first = MILESTONES[0];
-    if (!first) {
+  const handleToggleStamp = (milestoneId: string) => {
+    setStamps((prev) => toggleStoredStamp(prev, milestoneId));
+  };
+
+  const handleSelectMilestone = (milestoneId: string) => {
+    const targetMilestone = MILESTONES.find((m) => m.id === milestoneId);
+    if (
+      targetMilestone &&
+      activeCategory !== 'all' &&
+      targetMilestone.category !== activeCategory
+    ) {
+      setActiveCategory('all');
+    }
+
+    setActiveMilestoneId(milestoneId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setActiveMilestoneId(null);
+    }, 2200);
+
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById(`milestone-${milestoneId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const handleOpenLightbox = (images: PreviewImage[], startIndex: number) => {
+    if (images.length === 0) {
       return;
     }
-    setStamps((prev) => toggleStoredStamp(prev, first.id));
+    setLightbox({ images, activeIndex: startIndex });
   };
 
+  const stampedCount = useMemo(
+    () => MILESTONES.filter((m) => Boolean(stamps[m.id])).length,
+    [stamps]
+  );
+
+  const visibleMilestones = useMemo(() => {
+    return MILESTONES.map((milestone, originalIndex) => ({
+      milestone,
+      originalIndex,
+    })).filter(
+      ({ milestone }) =>
+        activeCategory === 'all' || milestone.category === activeCategory
+    );
+  }, [activeCategory]);
+
   return (
-    <main className="min-h-dvh bg-canvas bg-topo-dots px-6 py-12 text-ink">
-      <div className="mx-auto max-w-4xl space-y-8">
-        <header className="surface-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-6">
-          <div className="space-y-1">
-            <p className="tabular-coords text-xs tracking-widest text-amber uppercase">
-              Field Log 2026 · Phase 1 Foundation Verified
-            </p>
-            <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
-              Tariq Khan — 2026 Year in Review
-            </h1>
-            <p className="text-sm text-ink-muted">
-              {MILESTONES.length} milestones · {YEAR_STATS.length} headline stats ·{' '}
-              {HORIZON_2027.length} horizon items · {PUBLIC_LINKS.length} verified links
-            </p>
-          </div>
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-dvh bg-canvas text-ink">
+        <HeaderBar
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          lens={lens}
+          onChangeLens={handleChangeLens}
+          stampedCount={stampedCount}
+          totalMilestones={MILESTONES.length}
+        />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleToggleTheme}
-              className="surface-elevated inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium text-ink transition hover:border-amber"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber" /> : <Moon className="h-4 w-4 text-amber" />}
-              {theme === 'dark' ? 'Sierra Night' : 'Almanac Paper'}
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleLens}
-              className="surface-elevated inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium text-ink transition hover:border-teal"
-            >
-              <Compass className="h-4 w-4 text-teal" />
-              Lens: {lens}
-            </button>
-            <button
-              type="button"
-              onClick={handleStampFirst}
-              className="surface-elevated rounded-full px-4 py-2 text-xs font-medium text-pine transition hover:border-pine"
-            >
-              Stamps: {Object.values(stamps).filter(Boolean).length}/{MILESTONES.length}
-            </button>
-          </div>
-        </header>
-
-        <section className="surface-card space-y-4 rounded-2xl p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-xl font-semibold text-ink">
-                Canvas Field Card Engine Smoke Preview (1600 × 900)
-              </h2>
-              <p className="tabular-coords text-xs text-ink-muted">
-                Share hash length: {shareHashPreview.length} chars
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void downloadFieldCardPng(activeCard, 'cover')}
-              className="inline-flex items-center gap-2 rounded-full bg-amber px-4 py-2 text-xs font-semibold text-canvas transition hover:opacity-90"
-            >
-              <Download className="h-4 w-4" />
-              Export Cover PNG
-            </button>
-          </div>
-
-          <canvas
-            ref={canvasRef}
-            className="w-full rounded-xl border border-border-subtle"
-            aria-label="Field Card 2026 canvas preview"
+        <main>
+          <HeroSection
+            lens={lens}
+            onChangeLens={handleChangeLens}
+            hasSharedCardInUrl={sharedCardResult.isFromShareHash}
+            onJumpToStudio={jumpToStudio}
           />
-        </section>
+
+          <StatsStrip stats={YEAR_STATS} />
+
+          {/* 2026 Ascent Timeline */}
+          <section
+            id="ascent"
+            aria-labelledby="ascent-heading"
+            className="mx-auto max-w-6xl space-y-8 px-4 py-14 sm:px-6 sm:py-18"
+          >
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="space-y-2">
+                <p className="tabular-coords text-xs font-semibold tracking-[0.14em] text-amber uppercase">
+                  Logged Waypoints · Q1–Q4 2026
+                </p>
+                <h2
+                  id="ascent-heading"
+                  className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl"
+                >
+                  The 2026 Ascent
+                </h2>
+              </div>
+
+              <div className="surface-elevated inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-xs font-medium text-ink">
+                <Stamp className="h-3.5 w-3.5 text-pine" aria-hidden="true" />
+                <span className="tabular-coords">
+                  <strong className="text-pine">{stampedCount}</strong> of{' '}
+                  {MILESTONES.length} moments stamped
+                </span>
+              </div>
+            </div>
+
+            <ElevationMap
+              milestones={MILESTONES}
+              activeCategory={activeCategory}
+              onSelectCategory={setActiveCategory}
+              activeMilestoneId={activeMilestoneId}
+              stamps={stamps}
+              onSelectMilestone={handleSelectMilestone}
+            />
+
+            <div className="space-y-6">
+              {visibleMilestones.map(({ milestone, originalIndex }) => (
+                <MilestoneCard
+                  key={milestone.id}
+                  milestone={milestone}
+                  index={originalIndex}
+                  lens={lens}
+                  isStamped={Boolean(stamps[milestone.id])}
+                  isHighlighted={activeMilestoneId === milestone.id}
+                  onToggleStamp={handleToggleStamp}
+                  onOpenLightbox={handleOpenLightbox}
+                />
+              ))}
+            </div>
+          </section>
+
+          <Horizon2027 items={HORIZON_2027} />
+
+          <FieldCardStudio
+            initialConfig={sharedCardResult.config}
+            isFromShareHash={sharedCardResult.isFromShareHash}
+          />
+        </main>
+
+        <Footer
+          links={PUBLIC_LINKS}
+          stampedCount={stampedCount}
+          totalMilestones={MILESTONES.length}
+        />
+
+        <AnimatePresence>
+          {lightbox && (
+            <ImageLightbox
+              images={lightbox.images}
+              activeIndex={lightbox.activeIndex}
+              onClose={() => setLightbox(null)}
+              onNavigate={(nextIndex) =>
+                setLightbox((prev) =>
+                  prev ? { ...prev, activeIndex: nextIndex } : null
+                )
+              }
+            />
+          )}
+        </AnimatePresence>
       </div>
-    </main>
+    </MotionConfig>
   );
 }
 
