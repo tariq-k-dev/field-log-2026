@@ -4,7 +4,7 @@ import { AnimatePresence, MotionConfig } from 'motion/react';
 import { ElevationMap } from './components/ElevationMap';
 import { FieldCardStudio } from './components/FieldCardStudio';
 import { Footer } from './components/Footer';
-import { HeaderBar } from './components/HeaderBar';
+import { HeaderBar, type NavSectionId } from './components/HeaderBar';
 import { HeroSection } from './components/HeroSection';
 import { Horizon2027 } from './components/Horizon2027';
 import { ImageLightbox } from './components/ImageLightbox';
@@ -38,14 +38,128 @@ interface LightboxState {
   activeIndex: number;
 }
 
+const SECTION_ORDER: readonly NavSectionId[] = [
+  'stats',
+  'ascent',
+  'horizon',
+  'studio',
+];
+const SECTION_HASHES = new Set([
+  '#top',
+  '#stats',
+  '#ascent',
+  '#horizon',
+  '#studio',
+]);
+
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
   const [lens, setLens] = useState<LensMode>(() => getStoredLens());
   const [stamps, setStamps] = useState<TrailStamps>(() => getStoredStamps());
   const [activeCategory, setActiveCategory] = useState<'all' | MilestoneCategory>('all');
   const [activeMilestoneId, setActiveMilestoneId] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<NavSectionId | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+  const navLockTimerRef = useRef<number | null>(null);
+  const isNavLockedRef = useRef(false);
+
+  const lockScrollSpyBriefly = useCallback(() => {
+    isNavLockedRef.current = true;
+    if (navLockTimerRef.current !== null) {
+      window.clearTimeout(navLockTimerRef.current);
+    }
+    navLockTimerRef.current = window.setTimeout(() => {
+      isNavLockedRef.current = false;
+      navLockTimerRef.current = null;
+    }, 750);
+  }, []);
+
+  const handleSelectSection = useCallback(
+    (sectionId: NavSectionId) => {
+      setActiveSection(sectionId);
+      lockScrollSpyBriefly();
+    },
+    [lockScrollSpyBriefly]
+  );
+
+  const handleScrollToTop = useCallback(() => {
+    setActiveSection(null);
+    lockScrollSpyBriefly();
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    window.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    });
+
+    if (SECTION_HASHES.has(window.location.hash)) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`
+      );
+    }
+  }, [lockScrollSpyBriefly]);
+
+  // Scroll-spy for active navbar section state
+  useEffect(() => {
+    let rafId: number | null = null;
+
+    const updateActiveSection = () => {
+      rafId = null;
+      if (isNavLockedRef.current) {
+        return;
+      }
+
+      if (window.scrollY < 140) {
+        setActiveSection(null);
+        return;
+      }
+
+      const scrollBottom = window.scrollY + window.innerHeight;
+      const docHeight = document.documentElement.scrollHeight;
+      if (docHeight - scrollBottom < 48) {
+        setActiveSection('studio');
+        return;
+      }
+
+      let current: NavSectionId | null = null;
+      for (const id of SECTION_ORDER) {
+        const el = document.getElementById(id);
+        if (!el) {
+          continue;
+        }
+        const rect = el.getBoundingClientRect();
+        if (rect.top <= 140) {
+          current = id;
+        }
+      }
+      setActiveSection(current);
+    };
+
+    const handleScroll = () => {
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(updateActiveSection);
+    };
+
+    updateActiveSection();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll, { passive: true });
+
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, []);
 
   const sharedCardResult = useMemo<{
     config: FieldCardConfig;
@@ -80,6 +194,9 @@ export function App() {
     return () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
+      }
+      if (navLockTimerRef.current !== null) {
+        window.clearTimeout(navLockTimerRef.current);
       }
     };
   }, []);
@@ -156,6 +273,9 @@ export function App() {
           onChangeLens={handleChangeLens}
           stampedCount={stampedCount}
           totalMilestones={MILESTONES.length}
+          activeSection={activeSection}
+          onSelectSection={handleSelectSection}
+          onScrollToTop={handleScrollToTop}
         />
 
         <main>
@@ -164,6 +284,9 @@ export function App() {
             onChangeLens={handleChangeLens}
             hasSharedCardInUrl={sharedCardResult.isFromShareHash}
             onJumpToStudio={jumpToStudio}
+            milestones={MILESTONES}
+            stamps={stamps}
+            onSelectMilestone={handleSelectMilestone}
           />
 
           <StatsStrip stats={YEAR_STATS} />
@@ -172,7 +295,7 @@ export function App() {
           <section
             id="ascent"
             aria-labelledby="ascent-heading"
-            className="mx-auto max-w-6xl space-y-8 px-4 py-14 sm:px-6 sm:py-18"
+            className="mx-auto max-w-6xl scroll-mt-20 space-y-8 px-4 py-14 sm:px-6 sm:py-18"
           >
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="space-y-2">

@@ -137,9 +137,19 @@ export const FIELD_CARD_THEMES: Record<FieldCardTheme, ThemePalette> = {
   },
 };
 
-const FONT_DISPLAY = "'Fraunces', Georgia, serif";
-const FONT_SANS = "'Plus Jakarta Sans', system-ui, sans-serif";
+const FONT_DISPLAY =
+  "'Fraunces', Georgia, serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji'";
+const FONT_SANS =
+  "'Plus Jakarta Sans', system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji'";
 const FONT_MONO = "'JetBrains Mono', ui-monospace, monospace";
+
+function splitGraphemes(text: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    return Array.from(segmenter.segment(text), (entry) => entry.segment);
+  }
+  return Array.from(text);
+}
 
 async function waitForDocumentFonts(): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) {
@@ -165,24 +175,47 @@ function clampSingleLine(
   text: string,
   maxWidth: number
 ): string {
-  const clean = text.trim();
-  if (!clean || ctx.measureText(clean).width <= maxWidth) {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean || maxWidth <= 0 || ctx.measureText(clean).width <= maxWidth) {
     return clean;
   }
 
+  const graphemes = splitGraphemes(clean);
   const ellipsis = '…';
   let low = 0;
-  let high = clean.length;
+  let high = graphemes.length;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    const candidate = clean.slice(0, mid).trimEnd() + ellipsis;
+    const candidate = graphemes.slice(0, mid).join('').trimEnd() + ellipsis;
     if (ctx.measureText(candidate).width <= maxWidth) {
       low = mid;
     } else {
       high = mid - 1;
     }
   }
-  return clean.slice(0, Math.max(1, low)).trimEnd() + ellipsis;
+  if (low === 0) {
+    return ellipsis;
+  }
+  return graphemes.slice(0, low).join('').trimEnd() + ellipsis;
+}
+
+function fitPrefixWithoutEllipsis(
+  ctx: CanvasRenderingContext2D,
+  graphemes: readonly string[],
+  maxWidth: number
+): number {
+  let low = 1;
+  let high = graphemes.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = graphemes.slice(0, mid).join('');
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low;
 }
 
 function wrapTextClamped(
@@ -192,7 +225,7 @@ function wrapTextClamped(
   maxLines: number
 ): string[] {
   const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized) {
+  if (!normalized || maxLines <= 0) {
     return [];
   }
 
@@ -210,17 +243,29 @@ function wrapTextClamped(
     }
 
     if (lines.length === maxLines - 1) {
-      const remaining = current ? `${current} ${words.slice(i).join(' ')}` : words.slice(i).join(' ');
+      const remaining = current
+        ? `${current} ${words.slice(i).join(' ')}`
+        : words.slice(i).join(' ');
       lines.push(clampSingleLine(ctx, remaining, maxWidth));
       return lines;
     }
 
     if (current) {
       lines.push(current);
-      current = word;
-    } else {
-      lines.push(clampSingleLine(ctx, word, maxWidth));
       current = '';
+      // Re-evaluate current word on the new line (handles very long unbroken strings cleanly)
+      i -= 1;
+      continue;
+    }
+
+    // Single unbroken token exceeds maxWidth on a non-final line: split by grapheme boundary
+    const graphemes = splitGraphemes(word);
+    const fitCount = fitPrefixWithoutEllipsis(ctx, graphemes, maxWidth);
+    lines.push(graphemes.slice(0, fitCount).join(''));
+    const rest = graphemes.slice(fitCount).join('');
+    if (rest) {
+      words[i] = rest;
+      i -= 1;
     }
   }
 
@@ -478,20 +523,38 @@ function drawHighlightsList(
       ? sanitized
       : ['Add your top 2026 milestones in the Field Card Studio.'];
 
-  const gap = compact ? 16 : 20;
-  const fontSize = compact ? 24 : 27;
+  const fontSize = compact ? 25 : 27;
   const lineHeight = compact ? 33 : 37;
-  const padY = compact ? 20 : 24;
+  let padY = compact ? 19 : 23;
+  let gap = compact ? 15 : 19;
   const padX = compact ? 24 : 28;
   const indexColWidth = 54;
   const textMaxWidth = width - padX * 2 - indexColWidth;
 
+  // Pre-wrap lines so we can adapt vertical rhythm cleanly when all 4 cards wrap to 2 lines
+  ctx.font = `500 ${fontSize}px ${FONT_SANS}`;
+  const wrappedItems = items.map((item) => wrapTextClamped(ctx, item, textMaxWidth, 2));
+
+  const availableHeight = Math.max(0, maxBottomY - startY);
+  const measureTotalHeight = (py: number, g: number): number =>
+    wrappedItems.reduce(
+      (acc, lines, idx) =>
+        acc +
+        py * 2 +
+        Math.max(1, lines.length) * lineHeight +
+        (idx < wrappedItems.length - 1 ? g : 0),
+      0
+    );
+
+  if (measureTotalHeight(padY, gap) > availableHeight) {
+    padY = compact ? 14 : 18;
+    gap = compact ? 11 : 14;
+  }
+
   let cursorY = startY;
 
-  for (let idx = 0; idx < items.length; idx += 1) {
-    const item = items[idx] ?? '';
-    ctx.font = `500 ${fontSize}px ${FONT_SANS}`;
-    const lines = wrapTextClamped(ctx, item, textMaxWidth, 2);
+  for (let idx = 0; idx < wrappedItems.length; idx += 1) {
+    const lines = wrappedItems[idx] ?? [];
     const cardHeight = padY * 2 + Math.max(1, lines.length) * lineHeight;
 
     if (cursorY + cardHeight > maxBottomY) {
@@ -504,11 +567,11 @@ function drawHighlightsList(
     ctx.fillStyle = palette.cardFill;
     ctx.fill();
     ctx.strokeStyle = palette.frameStroke;
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     // Left accent spine
-    drawRoundedRect(ctx, x, cursorY + 12, 4, cardHeight - 24, 2);
+    drawRoundedRect(ctx, x, cursorY + 12, 5, cardHeight - 24, 2.5);
     ctx.fillStyle = idx % 2 === 0 ? palette.accentPrimary : palette.accentSecondary;
     ctx.fill();
 
@@ -546,6 +609,7 @@ function drawFooter(
 ): void {
   const footerY = height - margin - 18;
   const ruleY = footerY - 34;
+  const halfWidth = (width - margin * 2 - 24) / 2;
 
   ctx.save();
   ctx.strokeStyle = palette.ruleStroke;
@@ -559,11 +623,19 @@ function drawFooter(
   ctx.textBaseline = 'middle';
   ctx.fillStyle = palette.inkMuted;
   ctx.textAlign = 'left';
-  ctx.fillText('FIELD LOG 2026 · 2026.tariqkhan.dev', margin, footerY);
+  ctx.fillText(
+    clampSingleLine(ctx, 'FIELD LOG 2026 · 2026.tariqkhan.dev', halfWidth),
+    margin,
+    footerY
+  );
 
   ctx.textAlign = 'right';
   ctx.fillStyle = palette.accentPrimary;
-  ctx.fillText(`ELEV. 6,200 → 8,240 FT · ${year}`, width - margin, footerY);
+  ctx.fillText(
+    clampSingleLine(ctx, `ELEV. 6,200 → 8,240 FT · ${year}`, halfWidth),
+    width - margin,
+    footerY
+  );
   ctx.restore();
 }
 
@@ -620,7 +692,11 @@ export async function renderFieldCardToCanvas(
   ctx.fillStyle = palette.accentPrimary;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText(`FIELD LOG // ${safeYear}`, margin, margin + 22);
+  ctx.fillText(
+    clampSingleLine(ctx, `FIELD LOG // ${safeYear}`, width - margin * 2 - 280),
+    margin,
+    margin + 22
+  );
   ctx.restore();
 
   drawArchetypeStamp(ctx, width - margin, margin, config.archetype, palette);
@@ -641,7 +717,8 @@ export async function renderFieldCardToCanvas(
     cursorY += 44;
 
     // Visitor Display Name
-    const nameSize = safeName.length > 26 ? 56 : safeName.length > 18 ? 66 : 76;
+    const nameLen = splitGraphemes(safeName).length;
+    const nameSize = nameLen > 26 ? 54 : nameLen > 18 ? 64 : 76;
     ctx.save();
     ctx.font = `600 ${nameSize}px ${FONT_DISPLAY}`;
     ctx.fillStyle = palette.ink;
@@ -661,12 +738,16 @@ export async function renderFieldCardToCanvas(
     subLines.forEach((line, idx) => {
       ctx.fillText(line, margin, cursorY + idx * 40);
     });
-    cursorY += subLines.length * 40 + 44;
+    cursorY += subLines.length * 40 + 40;
 
     // Section kicker
     ctx.font = `600 16px ${FONT_MONO}`;
     ctx.fillStyle = palette.accentSecondary;
-    ctx.fillText(`KEY WAYPOINTS · ${safeYear}`, margin, cursorY);
+    ctx.fillText(
+      clampSingleLine(ctx, `KEY WAYPOINTS · ${safeYear}`, contentWidth),
+      margin,
+      cursorY
+    );
     ctx.restore();
     cursorY += 32;
 
@@ -677,13 +758,13 @@ export async function renderFieldCardToCanvas(
       margin,
       cursorY,
       contentWidth,
-      height - margin - 92,
+      height - margin - 80,
       palette,
       false
     );
   } else {
-    // 1600 × 900 editorial two-column cover spread
-    const topContentY = margin + 88;
+    // 1600 × 900 editorial two-column cover spread (tuned for crisp thumbnail legibility)
+    const topContentY = margin + 84;
     const dividerY = topContentY;
     ctx.save();
     ctx.strokeStyle = palette.ruleStroke;
@@ -694,32 +775,39 @@ export async function renderFieldCardToCanvas(
     ctx.stroke();
     ctx.restore();
 
-    const leftWidth = 650;
-    const colGap = 64;
+    const leftWidth = 640;
+    const colGap = 56;
     const rightX = margin + leftWidth + colGap;
     const rightWidth = width - margin - rightX;
 
-    let leftY = dividerY + 46;
+    let leftY = dividerY + 40;
 
-    // Coordinates label
+    // Coordinates & dispatch label
     ctx.save();
-    ctx.font = `500 17px ${FONT_MONO}`;
+    ctx.font = `600 17px ${FONT_MONO}`;
     ctx.fillStyle = palette.accentSecondary;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillText('YEAR IN REVIEW · ALPINE DISPATCH', margin, leftY);
-    leftY += 38;
+    ctx.fillText('39.32° N · SIERRA NEVADA · YEAR IN REVIEW', margin, leftY);
+    leftY += 36;
 
-    // Display Name
-    const nameSize = safeName.length > 24 ? 58 : safeName.length > 16 ? 68 : 78;
+    // Display Name (larger focal presence so small Round 1 thumbnails read crisply)
+    const nameLen = splitGraphemes(safeName).length;
+    const nameSize = nameLen > 26 ? 58 : nameLen > 16 ? 72 : 88;
     ctx.font = `600 ${nameSize}px ${FONT_DISPLAY}`;
     ctx.fillStyle = palette.ink;
     const nameLines = wrapTextClamped(ctx, safeName, leftWidth, 2);
-    const nameLineHeight = Math.round(nameSize * 1.1);
+    const nameLineHeight = Math.round(nameSize * 1.08);
     nameLines.forEach((line, idx) => {
       ctx.fillText(line, margin, leftY + idx * nameLineHeight);
     });
-    leftY += nameLines.length * nameLineHeight + 24;
+    leftY += nameLines.length * nameLineHeight + 20;
+
+    // Editorial amber accent rule under title
+    drawRoundedRect(ctx, margin, leftY, 84, 5, 2.5);
+    ctx.fillStyle = palette.accentPrimary;
+    ctx.fill();
+    leftY += 26;
 
     // Subtitle
     ctx.font = `400 28px ${FONT_SANS}`;
@@ -728,14 +816,28 @@ export async function renderFieldCardToCanvas(
     subLines.forEach((line, idx) => {
       ctx.fillText(line, margin, leftY + idx * 40);
     });
-    leftY += subLines.length * 40 + 44;
+    leftY += subLines.length * 40 + 30;
 
-    // Archetype motto chip
+    // Grounded archetype & telemetry stamp chip
     const archetypeInfo = FIELD_CARD_ARCHETYPES.find((a) => a.id === config.archetype);
-    if (archetypeInfo) {
-      ctx.font = `500 17px ${FONT_MONO}`;
+    const maxBadgeY = height - margin - 134;
+    if (archetypeInfo && leftY <= maxBadgeY) {
+      const badgeText = `${archetypeInfo.code} · ${archetypeInfo.tagline.toUpperCase()}`;
+      ctx.font = `600 16px ${FONT_MONO}`;
+      const clampedBadge = clampSingleLine(ctx, badgeText, leftWidth - 40);
+      const badgeWidth = Math.min(leftWidth, ctx.measureText(clampedBadge).width + 38);
+      const badgeHeight = 44;
+
+      drawRoundedRect(ctx, margin, leftY, badgeWidth, badgeHeight, 12);
+      ctx.fillStyle = palette.cardFill;
+      ctx.fill();
+      ctx.strokeStyle = palette.frameStroke;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
       ctx.fillStyle = palette.accentPrimary;
-      ctx.fillText(`${archetypeInfo.code} — ${archetypeInfo.tagline.toUpperCase()}`, margin, leftY);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(clampedBadge, margin + 19, leftY + badgeHeight / 2 + 1);
     }
     ctx.restore();
 
@@ -745,16 +847,20 @@ export async function renderFieldCardToCanvas(
     ctx.fillStyle = palette.accentSecondary;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillText(`FIELD HIGHLIGHTS · ${safeYear}`, rightX, dividerY + 46);
+    ctx.fillText(
+      clampSingleLine(ctx, `FIELD HIGHLIGHTS · ${safeYear}`, rightWidth),
+      rightX,
+      dividerY + 40
+    );
     ctx.restore();
 
     drawHighlightsList(
       ctx,
       config.highlights,
       rightX,
-      dividerY + 80,
+      dividerY + 72,
       rightWidth,
-      height - margin - 76,
+      height - margin - 68,
       palette,
       true
     );

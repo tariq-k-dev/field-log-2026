@@ -9,7 +9,7 @@ export function StatsStrip({ stats }: StatsStripProps) {
     <section
       id="stats"
       aria-label="2026 Telemetry Summary"
-      className="border-b border-border-subtle bg-surface/65"
+      className="scroll-mt-20 border-b border-border-subtle bg-surface/65"
     >
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         <div className="grid grid-cols-2 gap-y-6 lg:grid-cols-4">

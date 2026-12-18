@@ -10,7 +10,7 @@ export function Horizon2027({ items }: Horizon2027Props) {
     <section
       id="horizon"
       aria-labelledby="horizon-heading"
-      className="border-t border-border-subtle bg-surface/40 py-14 sm:py-18"
+      className="scroll-mt-20 border-t border-border-subtle bg-surface/40 py-14 sm:py-18"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">

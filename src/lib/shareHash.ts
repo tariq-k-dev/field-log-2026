@@ -40,8 +40,12 @@ function stripControlChars(input: string): string {
   return input.replace(/[\u0000-\u001F\u007F]/g, '').trim();
 }
 
+function sliceCodePoints(input: string, maxLength: number): string {
+  return Array.from(input).slice(0, maxLength).join('');
+}
+
 function clampText(input: string, maxLength: number): string {
-  return stripControlChars(input).slice(0, maxLength);
+  return sliceCodePoints(stripControlChars(input), maxLength);
 }
 
 function sanitizeCardConfig(config: FieldCardConfig): FieldCardConfig {
@@ -119,7 +123,7 @@ export function encodeCardToHash(config: FieldCardConfig): string {
     // Gracefully trim highlights if user somehow exceeded byte budget with multi-byte Unicode
     const trimmedPayload: CompactCardPayload = {
       ...payload,
-      h: payload.h.map((item) => item.slice(0, 64)).slice(0, 3),
+      h: payload.h.map((item) => sliceCodePoints(item, 64)).slice(0, 3),
     };
     const fallbackBytes = new TextEncoder().encode(JSON.stringify(trimmedPayload));
     return `${CARD_HASH_PREFIX}${bytesToBase64Url(fallbackBytes)}`;
@@ -133,12 +137,12 @@ export function decodeCardFromHash(hash: string): FieldCardConfig | null {
     return null;
   }
 
-  const markerIndex = hash.indexOf('card=');
-  if (markerIndex === -1) {
+  const match = /(?:^|[#&])card=([^&]+)/.exec(hash);
+  if (!match?.[1]) {
     return null;
   }
 
-  const rawPayload = hash.slice(markerIndex + 'card='.length).split('&')[0]?.trim() ?? '';
+  const rawPayload = match[1].trim();
   if (!rawPayload || rawPayload.length > MAX_CARD_HASH_LENGTH) {
     return null;
   }

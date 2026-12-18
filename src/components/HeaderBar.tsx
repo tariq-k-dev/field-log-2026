@@ -1,5 +1,8 @@
+import type { MouseEvent } from 'react';
 import { BookOpen, Compass, Moon, Stamp, Sun } from 'lucide-react';
 import type { LensMode, ThemeMode } from '../lib/storage';
+
+export type NavSectionId = 'stats' | 'ascent' | 'horizon' | 'studio';
 
 export interface HeaderBarProps {
   theme: ThemeMode;
@@ -8,13 +11,20 @@ export interface HeaderBarProps {
   onChangeLens: (lens: LensMode) => void;
   stampedCount: number;
   totalMilestones: number;
+  activeSection: NavSectionId | null;
+  onSelectSection: (sectionId: NavSectionId) => void;
+  onScrollToTop: () => void;
 }
 
-const NAV_LINKS = [
-  { href: '#ascent', label: 'Ascent' },
-  { href: '#stats', label: 'Telemetry' },
-  { href: '#horizon', label: '2027' },
-  { href: '#studio', label: 'Studio' },
+const NAV_LINKS: readonly {
+  id: NavSectionId;
+  href: `#${NavSectionId}`;
+  label: string;
+}[] = [
+  { id: 'stats', href: '#stats', label: 'Telemetry' },
+  { id: 'ascent', href: '#ascent', label: 'Ascent' },
+  { id: 'horizon', href: '#horizon', label: '2027' },
+  { id: 'studio', href: '#studio', label: 'Studio' },
 ] as const;
 
 export function HeaderBar({
@@ -24,21 +34,32 @@ export function HeaderBar({
   onChangeLens,
   stampedCount,
   totalMilestones,
+  activeSection,
+  onSelectSection,
+  onScrollToTop,
 }: HeaderBarProps) {
+  const handleLogoClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    onScrollToTop();
+  };
+
   return (
     <header className="sticky top-0 z-40 border-b border-border-subtle bg-canvas/85 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2 sm:px-6">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-1.5 px-2.5 py-2 sm:gap-2 sm:px-6">
         {/* Brand lockup */}
         <a
           href="#top"
-          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-1.5 text-ink transition hover:text-amber"
+          onClick={handleLogoClick}
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-1 text-ink transition hover:text-amber sm:gap-2 sm:px-1.5"
         >
           <span
             aria-hidden="true"
-            className="inline-flex h-2.5 w-2.5 rounded-full bg-amber shadow-[0_0_10px_var(--accent-amber)]"
+            className="inline-flex h-2 w-2 rounded-full bg-amber shadow-[0_0_10px_var(--accent-amber)] sm:h-2.5 sm:w-2.5"
           />
-          <span className="tabular-coords text-[11px] font-semibold tracking-[0.14em] uppercase sm:text-xs">
-            FIELD LOG <span className="text-amber">//</span> 2026
+          <span className="tabular-coords text-[10.5px] font-semibold tracking-[0.08em] uppercase min-[400px]:text-[11px] sm:text-xs sm:tracking-[0.14em]">
+            FIELD LOG{' '}
+            <span className="hidden text-amber min-[400px]:inline">// </span>
+            <span className="text-amber min-[400px]:text-ink">2026</span>
           </span>
         </a>
 
@@ -47,15 +68,38 @@ export function HeaderBar({
           aria-label="Primary sections"
           className="hidden items-center gap-1 lg:flex"
         >
-          {NAV_LINKS.map((item) => (
-            <a
-              key={item.href}
-              href={item.href}
-              className="inline-flex min-h-11 items-center rounded-lg px-3 text-xs font-medium text-ink-muted transition hover:bg-surface-elevated hover:text-ink"
-            >
-              {item.label}
-            </a>
-          ))}
+          {NAV_LINKS.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
+              <a
+                key={item.href}
+                href={item.href}
+                onClick={() => onSelectSection(item.id)}
+                aria-current={isActive ? 'location' : undefined}
+                className={`relative inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-xs transition ${
+                  isActive
+                    ? 'font-semibold text-amber'
+                    : 'border-transparent font-medium text-ink-muted hover:bg-surface-elevated hover:text-ink'
+                }`}
+                style={
+                  isActive
+                    ? {
+                        backgroundColor: 'var(--accent-amber-soft)',
+                        borderColor: 'var(--accent-amber-border)',
+                      }
+                    : undefined
+                }
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-amber"
+                  />
+                )}
+                <span>{item.label}</span>
+              </a>
+            );
+          })}
         </nav>
 
         {/* Controls: Lens segmented toggle + Stamp pill + Theme toggle + Studio jump */}
@@ -70,7 +114,7 @@ export function HeaderBar({
               type="button"
               onClick={() => onChangeLens('story')}
               aria-pressed={lens === 'story'}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition sm:px-3 ${
+              className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium transition sm:px-3 sm:text-xs ${
                 lens === 'story'
                   ? 'bg-amber text-canvas shadow-sm'
                   : 'text-ink-muted hover:text-ink'
@@ -83,7 +127,7 @@ export function HeaderBar({
               type="button"
               onClick={() => onChangeLens('blueprint')}
               aria-pressed={lens === 'blueprint'}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition sm:px-3 ${
+              className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium transition sm:px-3 sm:text-xs ${
                 lens === 'blueprint'
                   ? 'bg-teal text-canvas shadow-sm'
                   : 'text-ink-muted hover:text-ink'

@@ -47,12 +47,26 @@ export function FieldCardStudio({
   initialConfig,
   isFromShareHash,
 }: FieldCardStudioProps) {
-  const [config, setConfig] = useState<FieldCardConfig>(initialConfig);
+  const [config, setConfig] = useState<FieldCardConfig>(() => ({
+    ...initialConfig,
+    highlights:
+      initialConfig.highlights.length > 0 ? initialConfig.highlights : [''],
+  }));
   const [format, setFormat] = useState<FieldCardFormat>('portrait');
   const [isDownloading, setIsDownloading] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [fallbackShareUrl, setFallbackShareUrl] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const isCoverUtilityEnabled = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -90,9 +104,10 @@ export function FieldCardStudio({
   }, [config, format]);
 
   const handleHighlightChange = (index: number, value: string) => {
+    const singleLineNormalized = value.replace(/\r?\n/g, ' ');
     setConfig((prev) => {
       const next = [...prev.highlights];
-      next[index] = value;
+      next[index] = singleLineNormalized;
       return { ...prev, highlights: next };
     });
   };
@@ -131,24 +146,59 @@ export function FieldCardStudio({
     const shareUrl = buildShareUrl(config);
     const hash = encodeCardToHash(config);
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', hash);
+      try {
+        window.history.replaceState(null, '', hash);
+      } catch {
+        // Ignore history restrictions in sandboxed embeds
+      }
     }
 
-    try {
-      if (navigator.clipboard?.writeText) {
+    let copied = false;
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
         await navigator.clipboard.writeText(shareUrl);
-      } else {
-        const tempInput = document.createElement('input');
-        tempInput.value = shareUrl;
-        document.body.appendChild(tempInput);
-        tempInput.select();
-        document.execCommand('copy');
-        document.body.removeChild(tempInput);
+        copied = true;
+      } catch {
+        copied = false;
       }
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const tempTextarea = document.createElement('textarea');
+        tempTextarea.value = shareUrl;
+        tempTextarea.setAttribute('readonly', '');
+        tempTextarea.style.position = 'fixed';
+        tempTextarea.style.top = '-9999px';
+        tempTextarea.style.left = '-9999px';
+        tempTextarea.style.opacity = '0';
+        document.body.appendChild(tempTextarea);
+        tempTextarea.focus();
+        tempTextarea.select();
+        tempTextarea.setSelectionRange(0, shareUrl.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(tempTextarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
+    if (copied) {
+      setFallbackShareUrl(null);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2600);
-    } catch {
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedLink(false);
+        copyTimerRef.current = null;
+      }, 2600);
+    } else {
       setCopiedLink(false);
+      setFallbackShareUrl(shareUrl);
     }
   };
 
@@ -159,7 +209,7 @@ export function FieldCardStudio({
     <section
       id="studio"
       aria-labelledby="studio-heading"
-      className="border-t border-border-subtle bg-topo-dots py-14 sm:py-20"
+      className="scroll-mt-20 border-t border-border-subtle bg-topo-dots py-14 sm:py-20"
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
@@ -223,10 +273,10 @@ export function FieldCardStudio({
 
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
           {/* Left Column: Editor Controls */}
-          <div className="surface-card space-y-6 rounded-2xl p-5 sm:p-7 lg:col-span-6">
+          <div className="surface-card space-y-4 rounded-2xl p-4 sm:space-y-5 sm:p-6 lg:col-span-6">
             {/* Name & Year */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5 sm:col-span-2">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+              <div className="space-y-1 sm:col-span-2">
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="card-name"
@@ -251,7 +301,7 @@ export function FieldCardStudio({
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <label
                   htmlFor="card-year"
                   className="block text-xs font-semibold text-ink"
@@ -273,7 +323,7 @@ export function FieldCardStudio({
             </div>
 
             {/* Role / Location Subtitle */}
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <label
                   htmlFor="card-subtitle"
@@ -299,7 +349,7 @@ export function FieldCardStudio({
             </div>
 
             {/* Archetype Segmented Picker */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <span className="block text-xs font-semibold text-ink">
                 2026 Archetype Stamp
               </span>
@@ -318,7 +368,7 @@ export function FieldCardStudio({
                         setConfig((prev) => ({ ...prev, archetype: arch.id }))
                       }
                       aria-pressed={isSelected}
-                      className={`flex min-h-11 flex-col items-start rounded-xl border px-3 py-2 text-left transition ${
+                      className={`flex min-h-11 flex-col items-start rounded-xl border px-3 py-1.5 text-left transition ${
                         isSelected
                           ? 'border-amber text-ink'
                           : 'border-border-subtle bg-canvas/60 text-ink-muted hover:border-ink-muted hover:text-ink'
@@ -345,7 +395,7 @@ export function FieldCardStudio({
             </div>
 
             {/* Highlights */}
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-ink">
                   2026 Highlights ({config.highlights.length}/4)
@@ -362,15 +412,15 @@ export function FieldCardStudio({
                 )}
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {config.highlights.map((highlight, idx) => (
-                  <div key={idx} className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="tabular-coords w-6 shrink-0 text-xs font-semibold text-amber">
+                  <div key={idx} className="space-y-0.5">
+                    <div className="flex items-start gap-2">
+                      <span className="tabular-coords w-5 shrink-0 pt-2.5 text-xs font-semibold text-amber">
                         0{idx + 1}
                       </span>
-                      <input
-                        type="text"
+                      <textarea
+                        rows={2}
                         maxLength={120}
                         aria-label={`Highlight ${idx + 1}`}
                         value={highlight}
@@ -381,7 +431,7 @@ export function FieldCardStudio({
                           HIGHLIGHT_PLACEHOLDERS[idx] ??
                           'Another 2026 highlight…'
                         }
-                        className="min-h-11 flex-1 rounded-xl border border-border-subtle bg-canvas px-3 py-2 text-sm text-ink placeholder:text-ink-muted/60 focus:border-amber focus:outline-none"
+                        className="min-h-[3.5rem] flex-1 resize-none rounded-xl border border-border-subtle bg-canvas px-3 py-2 text-sm leading-snug text-ink placeholder:text-ink-muted/60 focus:border-amber focus:outline-none"
                       />
                       {config.highlights.length > 1 && (
                         <button
@@ -405,7 +455,7 @@ export function FieldCardStudio({
             </div>
 
             {/* Theme Swatches */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <span className="block text-xs font-semibold text-ink">
                 Card Palette
               </span>
@@ -451,36 +501,62 @@ export function FieldCardStudio({
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-col gap-3 border-t border-border-subtle pt-4 sm:flex-row">
-              <button
-                type="button"
-                disabled={isDownloading}
-                onClick={() => void handleDownload('portrait')}
-                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-amber px-5 py-2.5 text-sm font-semibold text-canvas transition hover:opacity-90 disabled:opacity-60"
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {isDownloading ? 'Rendering PNG…' : 'Download PNG Card'}
-                </span>
-              </button>
+            <div className="space-y-2.5 border-t border-border-subtle pt-4">
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={isDownloading}
+                  onClick={() => void handleDownload('portrait')}
+                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-amber px-5 py-2.5 text-sm font-semibold text-canvas transition hover:opacity-90 disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {isDownloading ? 'Rendering PNG…' : 'Download PNG Card'}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => void handleCopyShareLink()}
-                className="surface-elevated inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-teal"
-              >
-                {copiedLink ? (
-                  <>
-                    <Check className="h-4 w-4 text-pine" aria-hidden="true" />
-                    <span className="text-pine">Copied Share Link!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4 text-teal" aria-hidden="true" />
-                    <span>Copy Shareable Link</span>
-                  </>
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyShareLink()}
+                  className="surface-elevated inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-ink transition hover:border-teal"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="h-4 w-4 text-pine" aria-hidden="true" />
+                      <span className="text-pine">Copied Share Link!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4 text-teal" aria-hidden="true" />
+                      <span>Copy Shareable Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {fallbackShareUrl && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-1 rounded-xl border border-teal/40 bg-canvas/80 p-2.5"
+                >
+                  <label
+                    htmlFor="fallback-share-url"
+                    className="block text-[11px] font-medium text-teal"
+                  >
+                    Clipboard access is restricted here — select and copy your
+                    share link:
+                  </label>
+                  <input
+                    id="fallback-share-url"
+                    type="text"
+                    readOnly
+                    value={fallbackShareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="tabular-coords min-h-11 w-full rounded-lg border border-border-subtle bg-surface px-2.5 text-xs text-ink focus:border-amber focus:outline-none"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Author-only Cover Export Utility (?mode=cover) */}
@@ -517,8 +593,8 @@ export function FieldCardStudio({
             )}
           </div>
 
-          {/* Right Column: Live Canvas Preview */}
-          <div className="space-y-3 lg:col-span-6">
+          {/* Right Column: Sticky Live Canvas Preview */}
+          <div className="space-y-3 lg:sticky lg:top-24 lg:col-span-6 lg:self-start">
             <div className="flex items-center justify-between px-1">
               <span className="tabular-coords text-xs font-medium text-ink-muted">
                 LIVE CANVAS PREVIEW · {activeDimensions.label}
