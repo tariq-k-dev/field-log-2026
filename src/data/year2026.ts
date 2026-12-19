@@ -75,12 +75,12 @@ export const MILESTONES: readonly Milestone[] = [
         category: "craft",
         title: "New Elevation & Analog Craft",
         subtitle:
-            "Sierra cabin basecamp, dual-OS studio & tactile daily rituals",
+            "Sierra alpine basecamp, dual-OS studio & tactile daily rituals",
         accent: "amber",
         storyMode: {
             headline:
                 "Trading city noise for Sierra Nevada pines and deliberate cadence.",
-            body: "Moving into a Sierra alpine studio near Sierra Nevada reshaped how I think and build. Before shipping a single app this year, I rebuilt my physical rhythm: hand-ground Moka pot coffee at dawn, stripping and re-seasoning vintage cast-iron skillets, and tending trays of indoor microgreens through late-spring snow. Quiet analog craft became the anchor for long, uninterrupted engineering blocks.",
+            body: "Moving into an alpine studio in the Sierra Nevada reshaped how I think and build. Before shipping a single app this year, I rebuilt my physical rhythm: hand-ground Moka pot coffee at dawn, stripping and re-seasoning vintage cast-iron skillets, and tending trays of indoor microgreens through late-spring snow. Quiet analog craft became the anchor for long, uninterrupted engineering blocks.",
             personalTakeaway:
                 "Great software starts with an uncluttered workspace and daily habits you can hold in your hands.",
         },
@@ -391,7 +391,7 @@ export const PUBLIC_LINKS: readonly PublicLink[] = [
 export const DEFAULT_FIELD_CARD: FieldCardConfig = {
     name: "Tariq Khan",
     subtitle:
-        "Sierra cabin studio · Shipped WebGL, DuckDB-WASM & multi-agent AI",
+        "Sierra alpine studio · Shipped WebGL, DuckDB-WASM & multi-agent AI",
     archetype: "Builder",
     highlights: [
         "Built KEEPSAKE & Super El Niño 3D Simulator for Handshake AI Showcases",
